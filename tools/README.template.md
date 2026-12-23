@@ -8,7 +8,7 @@
 
 Many trading rules have two dials: open when a signal passes one level, close when it comes back past another. Pairs trades, z-scores, Bollinger bands and RSI all work this way. Setting the dials usually means running the backtest again for every pair of levels.
 
-everyrule reads the prices once and returns the result of every pair, **each one identical to its own backtest**.
+everyrule reads the prices once and returns the result of every pair, **each one identical to its own backtest**. It is made for this one kind of rule, on a signal that your own trades don't change. For anything else, use a general backtester.
 
 | {{bars}} bars, {{rules}} rules, one CPU core | Time |
 |---|---:|
@@ -16,7 +16,7 @@ everyrule reads the prices once and returns the result of every pair, **each one
 | Compiled loop that skips from crossing to crossing | {{t_jump}} |
 | Compiled loop, one backtest per rule | {{t_loop}} |
 
-The two loops were timed on a sample of rules and scaled up to all of them. The results were compared with {{checked}} separate backtests. Profit, trades, time held and squared profits all match exactly. vectorbt {{vbt_version}} gives the same profits too. It takes {{vbt_ms}} ms per rule on 100,000 bars, though it also records every order.
+The two loops were timed on a sample of rules and scaled up to all of them. Timings on this shared machine moved by up to 1.6 times between runs, for all three methods alike. The results were compared with {{checked}} separate backtests. Profit, trades, time held and squared profits all match exactly. vectorbt {{vbt_version}} gives the same profits too. It takes {{vbt_ms}} ms per rule on 100,000 bars, though it also records every order.
 
 ## How it works
 
@@ -34,7 +34,7 @@ pip install git+https://github.com/chisom-OOO/everyrule
 
 ```python
 import numpy as np
-from everyrule import sweep, best, luck, overfit
+from everyrule import sweep, best, one, luck, overfit
 
 entry = np.linspace(0.5, 4, 200)
 exit = np.linspace(-0.5, 3, 200)
@@ -43,6 +43,9 @@ s = sweep(signal, price, entry, exit, cost=0.02)   # sell above entry, buy below
 s.profit                                           # 200 x 200, one number per rule
 s.sharpe(252)                                      # yearly Sharpe ratio of every rule
 s.top("sharpe", smooth=3)                          # best rule after averaging over its neighbours
+
+sweep(signal, price, entry, exit, stop=4)          # give up when the signal goes past 4
+one(signal, price, 2.0, 0.5)                       # the plain backtest of one rule, to check any number yourself
 ```
 
 `rule="trend"` swaps buying and selling. `side="long"` or `"short"` keeps one side. `cost` can change from bar to bar, so you can pass half the spread. For RSI, pass `rsi - 50` so that the signal is centred on zero. Trades happen one bar after the signal unless you set `delay=0`.
@@ -66,7 +69,8 @@ On {{pairs}} pairs of real coins, with 0.1% paid per coin per trade, the best ru
 
 ## Where it doesn't fit
 
-- **Rules that react to their own trades**, such as stop-losses, time limits and sizes that depend on profit. Use a normal backtester.
+- **Rules that react to their own trades**, such as a stop-loss measured from the price you paid, a time limit, or a size that depends on profit. A stop on the signal itself is covered.
+- **Sizes that change smoothly with the signal.** Building a position in steps is covered, because the profit is the sum of the rules for each step.
 - **Settings that change the signal**, such as the length of an average. Run one sweep per setting.
 - **Exchange replays** with queues and partial fills. Use this first to choose what to replay.
 - **Small grids.** Under about 100 rules, a compiled loop is just as fast.

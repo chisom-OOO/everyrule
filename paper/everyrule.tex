@@ -21,7 +21,7 @@ Most of that work is repeated. Two rules with nearby thresholds hold the same po
 We contribute (i) an exact algorithm that scores all pairs on a grid in $O(n\log G+G^2)$ time, (ii) an $O(n\log n)$ algorithm for the most profitable pair among all distinct thresholds, and (iii) measurements, made practical by the first two, of how much luck a finer search adds. The code is a small Python package.
 
 \begin{figure*}[t]\centering
-\includegraphics[width=.95\textwidth]{figures/how.png}
+\includegraphics[width=.84\textwidth]{figures/how.png}
 \caption{The rules that hold a position form a staircase. (a) A signal, with the present moment in blue and the next bar in red. (b) Each point is a rule. Those in blue are holding now. (c) The next bar opens the rules in red. They form three rectangles, one for each step of the staircase that the signal has risen past, cut off where the exit would lie above the entry.}\label{fig:how}
 \end{figure*}
 
@@ -56,26 +56,28 @@ Each bar puts at most two steps on the stack and cuts at most one step in two. A
 
 \paragraph{Both sides of the market.} A rule that also takes the opposite position when $-u_t>a$, until $-u_t<b$, is a second relay fed with $-u_t$. For $b\ge-a$ at most one of the two is holding, so their profits add. A rule that switches sides within one bar pays both costs in that bar. The rules that do so are the overlap of two staircase regions. To those rectangles we add the cross term $2c_t^2-2\sigma c_tr_{t+1}$, where $\sigma=\pm1$ is the new position.
 
+\paragraph{A stop level.} Pairs traders often add a third level $s>a$: give up when the signal goes past $s$, and stay out until it has been back below $b$. That rule is holding exactly when $a<H_t(b)\le s$, so its position is $z_t(a,b)-z_t(s,b)$, the difference of two relays. Without costs, one table therefore gives the profit of every entry, exit and stop by a subtraction. With costs, we fix $s$ and let a bar with $u_t>s$ close all steps to its left and mark them as waiting. The time per bar does not change.
+
 \paragraph{Splitting time.} To report $K$ periods separately we value open positions at each boundary and carry them over, which costs $O(KG^2)$ more. The totals per period are all that is needed for the probability of backtest overfitting \cite{pbo}, which asks how often the best rule on half of the periods ranks in the worse half on the others. Profits and squares add across periods, so each of the 12{,}870 splits of 16 periods needs no return to the raw data.
 
 \section{Every possible threshold}\label{sec:all}
 A grid leaves gaps. But two thresholds give the same trades unless a signal value lies between them, so $m$ distinct signal values allow only $(m+1)(m+2)/2$ different rules. Running the same pass with ranks in place of signal values turns the problem into at most $3n+O(1)$ weighted rectangles in the plane, and the most profitable rule is the point with the largest total weight. A standard sweep solves this: move across the exits in order, keep the current total for every entry in a tree that supports adding to a range and asking for the maximum, and add or remove each rectangle at its edges. The cost is $O(n\log n)$. This works for profit, or any score that adds up over bars. The Sharpe ratio is a quotient, so it needs the grid.
 
 \section{Exactness and speed}
-We compared the method with \NChecked{} separate backtests on simulated prices in whole ticks. Such prices are represented exactly in double precision, and every profit, squared sum, trade count and holding time was identical. With other prices the two agree up to rounding. The package's tests repeat the comparison for both kinds of rule, each side of the market, delays, varying costs and missing data, and check the all-threshold search against every distinct pair on short series. vectorbt \NVbtVersion{} \cite{vectorbt} also gave identical profits on the 77 rules we tried.
+We compared the method with \NChecked{} separate backtests on simulated prices in whole ticks. Such prices are represented exactly in double precision, and every profit, squared sum, trade count and holding time was identical. With other prices the two agree up to rounding. The package's tests repeat the comparison for both kinds of rule, each side of the market, stops, delays, varying costs and missing data, and check the all-threshold search against every distinct pair on short series. vectorbt \NVbtVersion{} \cite{vectorbt} also gave identical profits on the 77 rules we tried.
 
 \begin{table}[t]\centering\small
 \begin{tabular}{@{}rrrr@{}}\toprule
 Rules & One pass & Skipping loop & Plain loop\\\midrule
 \SpeedRows
 \bottomrule\end{tabular}
-\caption{Time to score \NBars{} bars on one core of an \NCpu. Both loops are compiled with Numba \cite{numba} and compute the same four figures. For larger grids they were timed on a sample of the rules and scaled up.}\label{tab:speed}
+\caption{Time to score \NBars{} bars on one core of an \NCpu. Both loops are compiled with Numba \cite{numba} and compute the same four figures. For larger grids they were timed on a sample of the rules and scaled up. Repeated runs on this shared machine differed by up to 1.6 times, for all methods alike.}\label{tab:speed}
 \end{table}
 
 Table~\ref{tab:speed} compares two compiled baselines. The plain loop runs one backtest per rule. The skipping loop first lists the bars where the signal crosses each level, then hops between them, so it never reads the bars in between. The signal is a mean-reverting process with a one-bar correlation of 0.98. At \NRules{} rules, one pass is about \NXJump{} times faster than the skipping loop and \NXLoop{} times faster than the plain one. With fewer than about 100 rules it has no advantage. On 100{,}000 bars and \NMidRules{} rules it takes \NMidMs\,ms. vectorbt takes \NVbtMs\,ms per rule there, or about \NVbtTotal\,s in all, though it also keeps a record of every order. The all-threshold search takes \NAllTime{} for a million bars.
 
 \begin{figure*}[t]\centering
-\includegraphics[width=.95\textwidth]{figures/results.png}
+\includegraphics[width=.84\textwidth]{figures/results.png}
 \caption{(a) Time against the number of rules, from Table~\ref{tab:speed}. (b) Average best yearly Sharpe ratio found on \NMarkets{} random walks, and what it would be if every rule were an independent try.}\label{fig:res}
 \end{figure*}
 
@@ -119,13 +121,13 @@ The pieces of this method are known. The staircase and its update go back to the
 Hysteresis has been used in finance before. Frydrych and Szewczyk simulate investors on a Preisach plane, and separately spread risk over up to 1{,}000 random buy and sell levels held together as a portfolio \cite{fs}. They do not compute the profit of each pair of levels from the plane. Boyarshinov and Magdon-Ismail find the best trades in hindsight, without a rule \cite{bmi}. Bertram derives optimal levels when the price follows a known process \cite{bertram}. Li et al.\ fit two hysteresis thresholds in a time-series model by trying all pairs \cite{li}. The software we could inspect runs each pair as its own backtest. In about 100 searches we found no earlier method that gives the profit and Sharpe ratio of all two-threshold rules in one pass, or a test for luck that covers every threshold. The rule sets in such tests are finite lists: the best known has 7{,}846 rules \cite{stw}.
 
 \section{Limits}
-The signal must not depend on the rule's own trades. Stop-losses, time limits and position sizes that depend on profit break Proposition~\ref{p:stair}. Drawdown and win rate depend on the order or grouping of profits, so they are not available either. Settings that change the signal, such as the length of an average, need one pass each. A position built up in steps is covered when each step has its own thresholds, because it is a sum of rules. Trades are filled at the given price plus a cost, one bar after the signal by default, with no market impact or queue. The timings come from one machine, and the noise study uses one signal.
+The signal must not depend on the rule's own trades. A stop-loss measured from the purchase price, a time limit or a position size that depends on profit breaks Proposition~\ref{p:stair}. Drawdown and win rate depend on the order or grouping of profits, so they are not available either. Settings that change the signal, such as the length of an average, need one pass each. A position built up in steps is covered when each step has its own thresholds, because it is a sum of rules. Trades are filled at the given price plus a cost, one bar after the signal by default, with no market impact or queue. The timings come from one machine, and the noise study uses one signal.
 
 \section{Availability}
 Code, tests, results and a browser demo that races the two methods on the reader's own device are at \url{https://github.com/chisom-OOO/everyrule}.
 
-{\small
-\begin{thebibliography}{99}\setlength{\itemsep}{1pt}
+{\footnotesize
+\begin{thebibliography}{99}\setlength{\itemsep}{0pt}
 \bibitem{preisach} F. Preisach. \"Uber die magnetische Nachwirkung. \emph{Zeitschrift f\"ur Physik} 94, 277--302, 1935.
 \bibitem{kp} M. A. Krasnosel'skii and A. V. Pokrovskii. \emph{Systems with Hysteresis}. Springer, 1989.
 \bibitem{mayergoyz} I. D. Mayergoyz. \emph{Mathematical Models of Hysteresis}. Springer, 1991.

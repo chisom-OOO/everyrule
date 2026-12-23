@@ -44,6 +44,46 @@ def test_every_cell_equals_its_own_backtest(rule, side, delay, cost):
                 assert f.held[i, j] == np.abs(pos[:-1]).sum()
 
 
+@pytest.mark.parametrize("rule,side", list(itertools.product(("revert", "trend"), ("both", "long", "short"))))
+def test_stop_equals_its_own_backtest(rule, side):
+    for seed, stop, cost in itertools.product(range(4), (0.9, 1.7, 2.5), (0.0, 2.0)):
+        s, p = market(400, seed, gaps=0.05 * (seed > 1))
+        A = np.round(np.arange(0, 3, 0.2), 1); B = np.round(np.arange(-1, 3, 0.2), 1)
+        f = er.sweep(s, p, A, B, rule, side, cost, folds=3, stop=stop)
+        for i, a in enumerate(A):
+            for j, b in enumerate(B):
+                if b > a or a >= stop or (side == "both" and b < -a):
+                    assert np.isnan(f.profit[0, i, j])
+                    continue
+                pos, bar, k = er.one(s, p, a, b, rule, side, cost, stop=stop)
+                assert f.profit[:, i, j].sum() == bar.sum()
+                assert f.squares[:, i, j].sum() == (bar ** 2).sum()
+                assert f.trades[:, i, j].sum() == k
+                assert f.held[:, i, j].sum() == np.abs(pos[:-1]).sum()
+
+
+@pytest.mark.parametrize("side", ("both", "long", "short"))
+def test_best_with_a_stop(side):
+    for seed in range(12):
+        s, p = market(40, seed); c = float(seed % 3); stop = [0.8, 1.55, 2.6][seed % 3]
+        a, b, profit, _ = er.best(s, p, side=side, cost=c, stop=stop)
+        assert b <= a < stop
+        assert er.one(s, p, a, b, side=side, cost=c, stop=stop)[1].sum() == profit
+        v = np.unique(np.concatenate([s, -s])) + 0.0
+        mid = np.concatenate([[v[0] - 1], (v[1:] + v[:-1]) / 2, [v[-1] + 1, stop - 1e-9]])
+        assert max(er.one(s, p, x, y, side=side, cost=c, stop=stop)[1].sum() for x in mid for y in mid
+                   if y <= x < stop and (side != "both" or y >= -x - 1e-12)) == profit
+
+
+def test_stop_is_the_difference_of_two_rules():
+    """With no costs, stopping at s takes the rule with entry s away from the rule with entry a."""
+    s, p = market(3000, 2); A = np.linspace(0.1, 3, 30); B = np.linspace(0, 2, 20)
+    f = er.sweep(s, p, A, B); k = 22; g = er.sweep(s, p, A, B, stop=A[k])
+    d = f.profit - f.profit[k]
+    ok = np.isfinite(g.profit)
+    assert ok.sum() > 100 and np.array_equal(g.profit[ok], d[ok])
+
+
 def test_sharpe_matches():
     s, p = market(2000, 8, ticks=False)
     f = er.sweep(s, p, np.linspace(0.2, 3, 15), np.linspace(-0.2, 2, 12), cost=0.01)

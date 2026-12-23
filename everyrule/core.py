@@ -12,6 +12,8 @@ Table entries hold [profit, sum of squared bar profits, trades, bars held].
 import numpy as np
 from numba import njit, prange
 
+OUT = 1 << 40        # height of a step whose rules were stopped out and wait for the signal to fall below their exit
+
 
 @njit(cache=True, inline="always")
 def _rect(d, b0, b1, a0, a1, w0, w1, w2, w3):
@@ -30,12 +32,12 @@ def _close(st, n, ib, nb, out):
     k = 0
     end = nb
     while n and st[n - 1, 0] >= ib:
-        if st[n - 1, 1] > 0:
+        if 0 < st[n - 1, 1] < OUT:
             out[k, 0] = st[n - 1, 0]; out[k, 1] = end; out[k, 2] = 0; out[k, 3] = st[n - 1, 1]
             k += 1
         end = st[n - 1, 0]
         n -= 1
-    if n and ib < end and st[n - 1, 1] > 0:
+    if n and ib < end and 0 < st[n - 1, 1] < OUT:
         out[k, 0] = ib; out[k, 1] = end; out[k, 2] = 0; out[k, 3] = st[n - 1, 1]
         k += 1
     if ib < nb and (n == 0 or st[n - 1, 1] > 0):
@@ -71,6 +73,30 @@ def _open(st, n, ib, ia, out):
     return n, k
 
 
+@njit(cache=True)
+def _stop(st, n, ib, out, k):
+    """The signal is past the stop: close every rule with exit index < ib and keep it out until its exit is reached."""
+    if ib <= 0:
+        return n, k
+    tail = n > 0 and st[n - 1, 0] >= ib
+    if tail:
+        t0 = st[n - 1, 0]
+        n -= 1
+    end = ib
+    while n:
+        if 0 < st[n - 1, 1] < OUT:
+            out[k, 0] = st[n - 1, 0]; out[k, 1] = end; out[k, 2] = 0; out[k, 3] = st[n - 1, 1]
+            k += 1
+        end = st[n - 1, 0]
+        n -= 1
+    st[0, 0] = 0; st[0, 1] = OUT
+    n = 1
+    if tail:
+        st[n, 0] = t0; st[n, 1] = 0
+        n += 1
+    return n, k
+
+
 @njit(cache=True, inline="always")
 def _below(g, i, x):
     """Number of grid values < x. Looks near the last answer first, then by halving."""
@@ -100,13 +126,13 @@ def _upto(g, i, x):
 
 
 @njit(cache=True)
-def grid_pass(s, p, c, A, B, upper, lower, edges, d):
+def grid_pass(s, p, c, A, B, upper, lower, stop, edges, d):
     """One pass over the bars. upper/lower: position of each leg (+1, -1, or 0 for off).
     edges: first bar of each fold plus n. d: zeros, shape (folds, len(B)+1, len(A)+1, 4)."""
     n = s.shape[0]; na = A.shape[0]; nb = B.shape[0]
     st = np.zeros((2, nb + 3, 2), np.int64); m = np.array([1, 1])       # one flat step per leg
     ro = np.empty((2, nb + 3, 4), np.int64); rc = np.empty((2, nb + 3, 4), np.int64)
-    ia = np.zeros(2, np.int64); ib = np.zeros(2, np.int64)
+    ia = np.zeros(2, np.int64); ib = np.zeros(2, np.int64); fresh = np.array([True, True])
     ko = np.zeros(2, np.int64); kc = np.zeros(2, np.int64)
     sign = np.array([upper, lower], np.float64)
     r2 = 0.0; fold = 0
@@ -117,7 +143,7 @@ def grid_pass(s, p, c, A, B, upper, lower, edges, d):
             for g in range(2):
                 end = nb
                 for j in range(m[g] - 1, -1, -1):
-                    b0 = st[g, j, 0]; h = st[g, j, 1]
+                    b0 = st[g, j, 0]; h = st[g, j, 1] % OUT
                     _rect(d[fold], b0, end, 0, h, sign[g] * p[t], r2, 0.0, t)
                     _rect(d[fold + 1], b0, end, 0, h, -sign[g] * p[t], -r2, 0.0, -t)
                     end = b0
@@ -132,11 +158,14 @@ def grid_pass(s, p, c, A, B, upper, lower, edges, d):
                 continue
             u = s[t] if g == 0 else -s[t]
             i = _below(A, ia[g], u); j = _upto(B, ib[g], u)
-            if t and i == ia[g] and j == ib[g]:
+            if u <= stop and i == ia[g] and j == ib[g] and not fresh[g]:
                 continue
-            ia[g] = i; ib[g] = j
+            ia[g] = i; ib[g] = j; fresh[g] = u > stop
             m[g], kc[g] = _close(st[g], m[g], j, nb, rc[g])
-            m[g], ko[g] = _open(st[g], m[g], j, i, ro[g])
+            if u > stop:
+                m[g], kc[g] = _stop(st[g], m[g], j, rc[g], kc[g])
+            else:
+                m[g], ko[g] = _open(st[g], m[g], j, i, ro[g])
             for k in range(kc[g]):
                 q = rc[g, k]
                 _rect(D, q[0], q[1], q[2], q[3], sign[g] * p[t] - ct, r2 + ct * ct, 0.0, t)
@@ -161,7 +190,7 @@ def grid_pass(s, p, c, A, B, upper, lower, edges, d):
     for g in range(2):                                 # whatever is still open is valued at the last price
         end = nb
         for j in range(m[g] - 1, -1, -1):
-            _rect(d[fold], st[g, j, 0], end, 0, st[g, j, 1], sign[g] * p[n - 1], r2, 0.0, n - 1)
+            _rect(d[fold], st[g, j, 0], end, 0, st[g, j, 1] % OUT, sign[g] * p[n - 1], r2, 0.0, n - 1)
             end = st[g, j, 0]
     for f in range(d.shape[0]):
         for b in range(nb + 1):
@@ -175,21 +204,25 @@ def grid_pass(s, p, c, A, B, upper, lower, edges, d):
 
 
 @njit(cache=True)
-def one_rule(s, p, c, a, b, upper, lower, pos, bar):
+def one_rule(s, p, c, a, b, upper, lower, stop, pos, bar):
     """The ordinary backtest of a single rule. Fills pos (position after each bar) and bar (profit of each bar)."""
-    n = s.shape[0]; up = lo = False; last = 0; trades = 0
+    n = s.shape[0]; up = lo = upout = loout = False; last = 0; trades = 0
     for t in range(n):
         u = s[t]
         if u == u:
             if upper:
-                if up and u < b:
-                    up = False
-                elif not up and u > a:
+                if u < b:
+                    up = upout = False
+                elif u > stop:
+                    up = False; upout = True               # stopped: stay out until the exit is reached
+                elif not up and not upout and u > a:
                     up = True; trades += 1
             if lower:
-                if lo and -u < b:
-                    lo = False
-                elif not lo and -u > a:
+                if -u < b:
+                    lo = loout = False
+                elif -u > stop:
+                    lo = False; loout = True
+                elif not lo and not loout and -u > a:
                     lo = True; trades += 1
         now = (upper if up else 0) + (lower if lo else 0)
         pos[t] = now
@@ -199,9 +232,10 @@ def one_rule(s, p, c, a, b, upper, lower, pos, bar):
 
 
 @njit(cache=True)
-def rank_pass(rank, m, p, c, upper, lower):
+def rank_pass(rank, m, p, c, upper, lower, stop):
     """Rectangles for every distinct threshold pair, in units of the signal's rank.
-    rank: 0..m-1, or -1 where the signal is missing. The lower leg sees rank m-1-rank."""
+    rank: 0..m-1, or -1 where the signal is missing. The lower leg sees rank m-1-rank.
+    stop: highest rank that is not past the stop."""
     n = rank.shape[0]
     legs = (upper != 0) + (lower != 0)
     R = np.empty((legs * (4 * n + 8), 4), np.int64); W = np.empty(R.shape[0]); k = 0
@@ -221,12 +255,17 @@ def rank_pass(rank, m, p, c, upper, lower):
             top, kk = _close(st, top, i, m + 1, out)
             for q in range(kk):
                 R[k] = out[q]; W[k] = sign * p[t] - c[t]; k += 1
+            if i - 1 > stop:
+                top, kk = _stop(st, top, i, out, 0)
+                for q in range(kk):
+                    R[k] = out[q]; W[k] = sign * p[t] - c[t]; k += 1
+                continue
             top, kk = _open(st, top, i, i, out)
             for q in range(kk):
                 R[k] = out[q]; W[k] = -sign * p[t] - c[t]; k += 1
         end = m + 1
         for j in range(top - 1, -1, -1):
-            if st[j, 1] > 0:
+            if 0 < st[j, 1] < OUT:
                 R[k, 0] = st[j, 0]; R[k, 1] = end; R[k, 2] = 0; R[k, 3] = st[j, 1]; W[k] = sign * p[n - 1]; k += 1
             end = st[j, 0]
     return R[:k], W[:k]

@@ -83,7 +83,7 @@ def _box(x, k):
     return x
 
 
-def sweep(signal, price, entry, exit, rule="revert", side="both", cost=0.0, delay=1, folds=1):
+def sweep(signal, price, entry, exit, rule="revert", side="both", cost=0.0, delay=1, folds=1, stop=np.inf):
     """Backtest every (entry, exit) pair at once.
 
     rule="revert"  sell when signal > entry until signal < exit; buy when signal < -entry until signal > -exit
@@ -92,6 +92,8 @@ def sweep(signal, price, entry, exit, rule="revert", side="both", cost=0.0, dela
     cost           paid per unit traded, in price units; a number or one value per bar
     delay          bars between seeing the signal and trading on it
     folds          split time into this many equal parts and report each one
+    stop           give up on a position when the signal goes past this level, and stay out until the signal
+                   has been back inside the exit. Rules with entry >= stop are NaN
     """
     s, p, c = _inputs(signal, price, cost, delay)
     up, lo = _legs(rule, side)
@@ -103,8 +105,8 @@ def sweep(signal, price, entry, exit, rule="revert", side="both", cost=0.0, dela
     if (np.diff(edges) < 1).any():
         raise ValueError("more folds than bars")
     d = np.zeros((folds, len(B) + 1, len(A) + 1, 4))
-    core.grid_pass(s, p, c, A, B, up, lo, edges, d)
-    bad = B[None, :] > A[:, None]
+    core.grid_pass(s, p, c, A, B, up, lo, float(stop), edges, d)
+    bad = (B[None, :] > A[:, None]) | (A[:, None] >= stop)
     if up and lo:
         bad = bad | (B[None, :] < -A[:, None])
     d = d[:, :-1, :-1].transpose(3, 0, 2, 1).copy()
@@ -114,15 +116,15 @@ def sweep(signal, price, entry, exit, rule="revert", side="both", cost=0.0, dela
     return Surface(A, B, profit, trades, held, squares, bars)
 
 
-def one(signal, price, entry, exit, rule="revert", side="both", cost=0.0, delay=1):
+def one(signal, price, entry, exit, rule="revert", side="both", cost=0.0, delay=1, stop=np.inf):
     """The ordinary backtest of one rule. Returns (position after each bar, profit of each bar, trades)."""
     s, p, c = _inputs(signal, price, cost, delay)
     pos = np.zeros(len(s)); bar = np.zeros(len(s))
-    trades = core.one_rule(s, p, c, float(entry), float(exit), *_legs(rule, side), pos, bar)
+    trades = core.one_rule(s, p, c, float(entry), float(exit), *_legs(rule, side), float(stop), pos, bar)
     return pos, bar, trades
 
 
-def best(signal, price, rule="revert", side="both", cost=0.0, delay=1,
+def best(signal, price, rule="revert", side="both", cost=0.0, delay=1, stop=np.inf,
          entry_range=(-np.inf, np.inf), exit_range=(-np.inf, np.inf)):
     """The most profitable rule among all possible thresholds, with no grid.
 
@@ -142,11 +144,18 @@ def best(signal, price, rule="revert", side="both", cost=0.0, delay=1,
     mid = np.concatenate([[v[0] - 1.0], v[:-1] + np.diff(v) / 2, [v[-1] + 1.0]])
     if up and lo:
         mid = (mid - mid[::-1]) / 2
-    a = np.flatnonzero((mid >= entry_range[0]) & (mid <= entry_range[1]))
+    last = int(np.searchsorted(v, stop, "right")) - 1        # highest signal value that is not past the stop
+    if last < 0:
+        raise ValueError("the stop is below every signal value")
+    if v[last] < stop <= mid[last + 1]:                      # keep the topmost entry just inside the stop
+        mid[last + 1] = (v[last] + stop) / 2
+        if up and lo:
+            mid[m - last - 1] = -mid[last + 1]
+    a = np.flatnonzero((mid >= entry_range[0]) & (mid <= entry_range[1]) & (mid < stop))
     b = np.flatnonzero((mid >= exit_range[0]) & (mid <= exit_range[1]))
     if not len(a) or not len(b):
         raise ValueError("no threshold lies in that range")
-    R, W = core.rank_pass(rank, m, p, c, up, lo)
+    R, W = core.rank_pass(rank, m, p, c, up, lo, last)
     total, i, j = core.best_pair(R, W, m, bool(up and lo), a[0], a[-1], b[0], b[-1])
     if i < 0:
         raise ValueError("no valid rule lies in that range")
