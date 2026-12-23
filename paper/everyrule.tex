@@ -1,0 +1,149 @@
+\documentclass[10pt,twocolumn]{article}
+\usepackage[a4paper,margin=19mm,columnsep=7mm]{geometry}
+\usepackage[T1]{fontenc}\usepackage[utf8]{inputenc}\usepackage{lmodern,microtype,amsmath,amssymb,amsthm,booktabs,graphicx,xcolor}
+\usepackage[colorlinks,allcolors=blue!55!black]{hyperref}
+\input{numbers}
+\newtheorem{prop}{Proposition}
+\title{\vspace{-8mm}Every Entry and Exit Threshold in One Pass:\\Exact Backtests with the Preisach Model}
+\author{Chisom Obidimalor}
+\date{December 2026}
+\raggedbottom
+\begin{document}\maketitle
+\begin{abstract}\noindent
+Many trading rules open a position when a signal passes one level and close it when the signal falls back past another. Choosing the two levels usually means repeating the backtest for each pair. Each such rule is a relay of the Preisach model of magnetism, so the rules that hold a position at any moment fill a region of the threshold plane with a staircase edge, and a new observation changes that region by a few rectangles. Adding cash flows to those rectangles gives the exact profit, Sharpe ratio, number of trades and holding time of every pair in a single pass over the data. For \NBars{} bars and \NRules{} rules on one processor core this takes \NTEvery, against \NTLoop{} for a compiled loop, and all \NChecked{} results that we compared are identical. A second algorithm finds the most profitable of all distinct threshold pairs without a grid: \NAllRules{} rules for a million bars, in \NAllTime. The speed makes it cheap to measure what a wide search costs. On random prices, the best of \NLuckRules{} rules looks about as good as the best of \NLuckLike{} independent tries, and a $300\times300$ grid already finds \NGridShare\% of the profit available to any thresholds in the same range. Code and a browser demo are public.
+\end{abstract}
+
+\section{Introduction}
+A pairs trader sells a spread when it is two standard deviations above its average and buys it back at half a standard deviation. The same two-threshold shape appears in Bollinger bands, the relative strength index, breakout filters and the classic pairs rule of Gatev et al.\ \cite{gatev}. The two levels are free parameters, and the common way to set them is to run the whole backtest once per pair on a grid. With $n$ bars and $G^2$ pairs, that costs $O(nG^2)$ steps, which grows quickly when the search is repeated over many assets, time periods or shuffled prices.
+
+Most of that work is repeated. Two rules with nearby thresholds hold the same position almost all the time. This paper gives a way to do the shared work once. The key fact comes from the physics of magnets. Preisach \cite{preisach} described a magnet as a collection of relays, each of which switches on when the field rises past one level and off when it falls past a lower one. A two-threshold trading rule is one of these relays, with the signal as the field. The state of all relays at once has a simple shape \cite{mayergoyz,kp}, and it changes in a simple way.
+
+We contribute (i) an exact algorithm that scores all pairs on a grid in $O(n\log G+G^2)$ time, (ii) an $O(n\log n)$ algorithm for the most profitable pair among all distinct thresholds, and (iii) measurements, made practical by the first two, of how much luck a finer search adds. The code is a small Python package.
+
+\begin{figure*}[t]\centering
+\includegraphics[width=.95\textwidth]{figures/how.png}
+\caption{The rules that hold a position form a staircase. (a) A signal, with the present moment in blue and the next bar in red. (b) Each point is a rule. Those in blue are holding now. (c) The next bar opens the rules in red. They form three rectangles, one for each step of the staircase that the signal has risen past, cut off where the exit would lie above the entry.}\label{fig:how}
+\end{figure*}
+
+\section{Rules as relays}
+Let $u_t$ be the signal and $p_t$ the price at bars $t=0,\dots,n-1$, and let $c_t\ge0$ be the cost of trading one unit. The rule $(a,b)$ with $b\le a$ opens a position of one unit when $u_t>a$ and closes it when $u_t<b$. Otherwise it does nothing. Write $z_t(a,b)\in\{0,1\}$ for its position after bar $t$. Its profit is
+\begin{equation}
+P(a,b)=\sum_{t} z_t\,(p_{t+1}-p_t)-c_t\,|z_t-z_{t-1}| .\label{eq:profit}
+\end{equation}
+
+\begin{prop}\label{p:stair}
+At every bar there is a non-increasing function $H_t$ such that rule $(a,b)$ is holding if and only if $a<H_t(b)$.
+\end{prop}
+\begin{proof}
+Let $s$ be the last bar up to $t$ with $u_s<b$, or $-1$ if there is none. A bar that opens the rule has $u>a\ge b$, so it cannot also close it. The rule is therefore holding if and only if the signal has passed $a$ since bar $s$, that is, if $a<H_t(b)=\max_{s<r\le t}u_r$, with the maximum of an empty set taken as $-\infty$. Raising $b$ can only move $s$ later, which leaves fewer bars in the maximum.
+\end{proof}
+
+A new value $u_t$ sets $H_t(b)=-\infty$ for $b>u_t$ and $H_t(b)=\max(H_{t-1}(b),u_t)$ for $b\le u_t$. Rules to the right of $u_t$ close, and rules below $u_t$ open (Figure~\ref{fig:how}). In the language of hysteresis this is the wiping-out property \cite{mayergoyz}.
+
+\section{One pass over the data}\label{sec:grid}
+Summing \eqref{eq:profit} over each holding period leaves only its two ends: opening at bar $t$ contributes $-p_t-c_t$ and closing contributes $p_t-c_t$. The amount does not depend on the rule. At each bar, then, one number is added to all rules that open and one to all rules that close.
+
+Take grids of $G$ entries and $G$ exits. On the grid, $H_t$ is a list of steps, which we keep on a stack with the widest exits on top. Closing removes steps from the top. Opening removes the steps lower than $u_t$ and puts one in their place. Every removed step is a rectangle of rules that all close, or all open, at this bar. Adding a number to a rectangle takes four additions in a two-dimensional difference table, whatever its size, and summing the table along both axes at the end gives the total for each rule.
+
+\begin{prop}
+Scoring all pairs takes $O(n\log G+G^2)$ time and $O(G^2)$ memory.
+\end{prop}
+\begin{proof}
+Each bar puts at most two steps on the stack and cuts at most one step in two. A step is removed at most once, so the whole pass makes at most $3n+O(1)$ rectangles. Finding the grid positions of $u_t$ takes $O(\log G)$, and the final sums take $O(G^2)$.
+\end{proof}
+
+\paragraph{Other statistics.} Anything that adds up over bars works in the same way. Using 1 when a rule opens gives the number of trades, and using the bar number gives the time held. For the Sharpe ratio we need the sum of squared bar profits. Let $r_t=p_{t}-p_{t-1}$ and let $R_t$ be the sum of $r_s^2$ for $s\le t$. Opening then adds $-R_t+c_t^2-2c_tr_{t+1}$, and closing adds $R_t+c_t^2$.
+
+\paragraph{Both sides of the market.} A rule that also takes the opposite position when $-u_t>a$, until $-u_t<b$, is a second relay fed with $-u_t$. For $b\ge-a$ at most one of the two is holding, so their profits add. A rule that switches sides within one bar pays both costs in that bar. The rules that do so are the overlap of two staircase regions. To those rectangles we add the cross term $2c_t^2-2\sigma c_tr_{t+1}$, where $\sigma=\pm1$ is the new position.
+
+\paragraph{Splitting time.} To report $K$ periods separately we value open positions at each boundary and carry them over, which costs $O(KG^2)$ more. The totals per period are all that is needed for the probability of backtest overfitting \cite{pbo}, which asks how often the best rule on half of the periods ranks in the worse half on the others. Profits and squares add across periods, so each of the 12{,}870 splits of 16 periods needs no return to the raw data.
+
+\section{Every possible threshold}\label{sec:all}
+A grid leaves gaps. But two thresholds give the same trades unless a signal value lies between them, so $m$ distinct signal values allow only $(m+1)(m+2)/2$ different rules. Running the same pass with ranks in place of signal values turns the problem into at most $3n+O(1)$ weighted rectangles in the plane, and the most profitable rule is the point with the largest total weight. A standard sweep solves this: move across the exits in order, keep the current total for every entry in a tree that supports adding to a range and asking for the maximum, and add or remove each rectangle at its edges. The cost is $O(n\log n)$. This works for profit, or any score that adds up over bars. The Sharpe ratio is a quotient, so it needs the grid.
+
+\section{Exactness and speed}
+We compared the method with \NChecked{} separate backtests on simulated prices in whole ticks. Such prices are represented exactly in double precision, and every profit, squared sum, trade count and holding time was identical. With other prices the two agree up to rounding. The package's tests repeat the comparison for both kinds of rule, each side of the market, delays, varying costs and missing data, and check the all-threshold search against every distinct pair on short series. vectorbt \NVbtVersion{} \cite{vectorbt} also gave identical profits on the 77 rules we tried.
+
+\begin{table}[t]\centering\small
+\begin{tabular}{@{}rrrr@{}}\toprule
+Rules & One pass & Skipping loop & Plain loop\\\midrule
+\SpeedRows
+\bottomrule\end{tabular}
+\caption{Time to score \NBars{} bars on one core of an \NCpu. Both loops are compiled with Numba \cite{numba} and compute the same four figures. For larger grids they were timed on a sample of the rules and scaled up.}\label{tab:speed}
+\end{table}
+
+Table~\ref{tab:speed} compares two compiled baselines. The plain loop runs one backtest per rule. The skipping loop first lists the bars where the signal crosses each level, then hops between them, so it never reads the bars in between. The signal is a mean-reverting process with a one-bar correlation of 0.98. At \NRules{} rules, one pass is about \NXJump{} times faster than the skipping loop and \NXLoop{} times faster than the plain one. With fewer than about 100 rules it has no advantage. On 100{,}000 bars and \NMidRules{} rules it takes \NMidMs\,ms. vectorbt takes \NVbtMs\,ms per rule there, or about \NVbtTotal\,s in all, though it also keeps a record of every order. The all-threshold search takes \NAllTime{} for a million bars.
+
+\begin{figure*}[t]\centering
+\includegraphics[width=.95\textwidth]{figures/results.png}
+\caption{(a) Time against the number of rules, from Table~\ref{tab:speed}. (b) Average best yearly Sharpe ratio found on \NMarkets{} random walks, and what it would be if every rule were an independent try.}\label{fig:res}
+\end{figure*}
+
+\section{What a wider search costs}\label{sec:luck}
+A rule picked as the best of many will look good even on noise \cite{white,stw}. How good depends on how many \emph{independent} rules were tried, which is hard to know when neighbouring rules make mostly the same trades. With a fast sweep we can measure it.
+
+We drew \NMarkets{} Gaussian random walks of \NDays{} bars, or 20 years of days. The signal is the distance of the price from its 20-day average in standard deviations. The rule trades against it on both sides at no cost, with entries from 0.5 to 3 and exits from $-0.5$ to 1.5. For each walk we recorded the best yearly Sharpe ratio on five grids.
+
+\begin{table}[t]\centering\small\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}rrrrr@{}}\toprule
+Rules & Average & 95th & If all & Equivalent\\
+searched & best & percentile & independent & tries\\\midrule
+\LuckRows
+\bottomrule\end{tabular}
+\caption{Best yearly Sharpe ratio found on random walks. The fourth column is the expected maximum of that many independent normal draws with the spread of a single rule. The last is the number of independent draws whose expected maximum equals the measured average.}\label{tab:luck}
+\end{table}
+
+The best of \NLuckRules{} rules averages \NLuckMean{} (Table~\ref{tab:luck}). If the rules were independent it would be \NLuckFormula. The search is worth about \NLuckLike{} independent tries, and going from 88 rules to \NLuckRules{} adds only 0.10 to the average best. This matters for the deflated Sharpe ratio \cite{dsr}, which lowers a result according to the number of independent trials. Entering the raw number of rules would correct far too much here.
+
+The all-threshold search shows where the refinement ends. Measured by profit, a $10\times10$ grid finds \NGridTen\% of what the best of all thresholds in the same range makes on average, and a $300\times300$ grid finds \NGridShare\%. The remaining \NEveryLuck{} rules per walk add almost nothing.
+
+These figures hold for this signal and length of data. For other cases the package repeats the measurement on the user's own prices: it gives every price change a random sign, rebuilds the signal and searches again.
+
+\section{An example on real prices}
+We took hourly prices of 13 cryptocurrencies from July 2018 to March 2021, which form \NPairs{} pairs. The signal is the distance of the log price ratio from its 48-hour average in standard deviations. On the first half of the data we picked the best Sharpe ratio of \NPRules{} rules for each pair, and compared it with the best on 200 sign-flipped versions of the same prices. We then followed the chosen rule through the second half.
+
+\begin{table}[t]\centering\small\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrrrr@{}}\toprule
+ & \multicolumn{2}{c}{First half} & Second & Pass & \multicolumn{2}{c}{Second half}\\
+Cost & best & coin flips & half & test & passed & failed\\\midrule
+\PairRows
+\bottomrule\end{tabular}
+\caption{Average yearly Sharpe ratio of the best pairs-trading rule over \NPairs{} pairs. Cost is per coin per trade. ``Pass'' counts pairs whose best rule beats 95\% of its coin-flip versions. The last two columns split the second-half result by that test.}\label{tab:pairs}
+\end{table}
+
+Table~\ref{tab:pairs} shows a familiar pattern. Without costs, the best rules beat coin flips on average and keep part of their Sharpe ratio later. At 0.1\% per coin the best rule in the first half averages \NPFirst, less than the \NPCoin{} found on coin flips, and loses money in the second half. The test rejects 76 of the 78 pairs. It is a check against luck and no more: after costs, the few pairs that pass do no better later than those that fail.
+
+\section{Related work}
+The pieces of this method are known. The staircase and its update go back to the mathematics of hysteresis \cite{kp,mayergoyz}, and a recent preprint keeps the same state on a stack at constant average cost per step \cite{stack}. The number of trades of a rule equals the number of upward crossings of the interval $[b,a]$. Fatigue engineers count these for all intervals at once with the rainflow method \cite{rychlik}, which has its own link to the Preisach model \cite{brokate}, and the count also appears in the topology of time series \cite{bary}. Scoring all sizes of a computer's cache in one pass \cite{mattson} is an older example of the same idea. Difference tables and range trees are textbook tools.
+
+Hysteresis has been used in finance before. Frydrych and Szewczyk simulate investors on a Preisach plane, and separately spread risk over up to 1{,}000 random buy and sell levels held together as a portfolio \cite{fs}. They do not compute the profit of each pair of levels from the plane. Boyarshinov and Magdon-Ismail find the best trades in hindsight, without a rule \cite{bmi}. Bertram derives optimal levels when the price follows a known process \cite{bertram}. Li et al.\ fit two hysteresis thresholds in a time-series model by trying all pairs \cite{li}. The software we could inspect runs each pair as its own backtest. In about 100 searches we found no earlier method that gives the profit and Sharpe ratio of all two-threshold rules in one pass, or a test for luck that covers every threshold. The rule sets in such tests are finite lists: the best known has 7{,}846 rules \cite{stw}.
+
+\section{Limits}
+The signal must not depend on the rule's own trades. Stop-losses, time limits and position sizes that depend on profit break Proposition~\ref{p:stair}. Drawdown and win rate depend on the order or grouping of profits, so they are not available either. Settings that change the signal, such as the length of an average, need one pass each. A position built up in steps is covered when each step has its own thresholds, because it is a sum of rules. Trades are filled at the given price plus a cost, one bar after the signal by default, with no market impact or queue. The timings come from one machine, and the noise study uses one signal.
+
+\section{Availability}
+Code, tests, results and a browser demo that races the two methods on the reader's own device are at \url{https://github.com/chisom-OOO/everyrule}.
+
+{\small
+\begin{thebibliography}{99}\setlength{\itemsep}{1pt}
+\bibitem{preisach} F. Preisach. \"Uber die magnetische Nachwirkung. \emph{Zeitschrift f\"ur Physik} 94, 277--302, 1935.
+\bibitem{kp} M. A. Krasnosel'skii and A. V. Pokrovskii. \emph{Systems with Hysteresis}. Springer, 1989.
+\bibitem{mayergoyz} I. D. Mayergoyz. \emph{Mathematical Models of Hysteresis}. Springer, 1991.
+\bibitem{gatev} E. Gatev, W. N. Goetzmann and K. G. Rouwenhorst. Pairs trading: performance of a relative-value arbitrage rule. \emph{Review of Financial Studies} 19(3), 797--827, 2006.
+\bibitem{pbo} D. H. Bailey, J. Borwein, M. L\'opez de Prado and Q. J. Zhu. The probability of backtest overfitting. \emph{Journal of Computational Finance} 20(4), 39--69, 2017.
+\bibitem{dsr} D. H. Bailey and M. L\'opez de Prado. The deflated Sharpe ratio. \emph{Journal of Portfolio Management} 40(5), 94--107, 2014.
+\bibitem{white} H. White. A reality check for data snooping. \emph{Econometrica} 68(5), 1097--1126, 2000.
+\bibitem{stw} R. Sullivan, A. Timmermann and H. White. Data-snooping, technical trading rule performance, and the bootstrap. \emph{Journal of Finance} 54(5), 1647--1691, 1999.
+\bibitem{vectorbt} O. Polakov. vectorbt. \url{https://github.com/polakowo/vectorbt}.
+\bibitem{numba} S. K. Lam, A. Pitrou and S. Seibert. Numba: a LLVM-based Python JIT compiler. \emph{LLVM-HPC}, 2015.
+\bibitem{stack} P. Frydrych. Preisach attention: a hysteretic model of sequential memory. arXiv:2605.23603, 2026.
+\bibitem{rychlik} I. Rychlik. A new definition of the rainflow cycle counting method. \emph{International Journal of Fatigue} 9(2), 119--121, 1987.
+\bibitem{brokate} M. Brokate, K. Dressler and P. Krej\v{c}\'i. Rainflow counting and energy dissipation for hysteresis models in elastoplasticity. \emph{European Journal of Mechanics A/Solids} 15(4), 705--737, 1996.
+\bibitem{bary} Y. Baryshnikov. Time series, persistent homology and chirality. arXiv:1909.09846, 2019.
+\bibitem{mattson} R. L. Mattson, J. Gecsei, D. R. Slutz and I. L. Traiger. Evaluation techniques for storage hierarchies. \emph{IBM Systems Journal} 9(2), 78--117, 1970.
+\bibitem{fs} P. Frydrych and R. Szewczyk. Value-dependent memory in financial markets. Zenodo, doi:10.5281/zenodo.20368295, 2026.
+\bibitem{bmi} V. Boyarshinov and M. Magdon-Ismail. Efficient computation of optimal trading strategies. arXiv:1009.4683, 2010.
+\bibitem{bertram} W. K. Bertram. Analytic solutions for optimal statistical arbitrage trading. \emph{Physica A} 389(11), 2234--2243, 2010.
+\bibitem{li} G. Li, B. Guan, W. K. Li and P. L. H. Yu. Hysteretic autoregressive time series models. \emph{Biometrika} 102(3), 717--723, 2015.
+\end{thebibliography}}
+\end{document}

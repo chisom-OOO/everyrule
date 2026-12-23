@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: "If you use everyrule, please cite it."
+title: "everyrule: every entry and exit threshold in one pass"
+type: software
+authors:
+  - family-names: Obidimalor
+    given-names: Chisom
+version: 0.1.0
+date-released: 2026-12-23
+license: MIT
+repository-code: "https://github.com/chisom-OOO/everyrule"
+keywords: [backtesting, trading rules, Preisach model, hysteresis, pairs trading, backtest overfitting, data snooping]

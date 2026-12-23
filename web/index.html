@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>everyrule: every entry and exit, backtested in one pass</title>
+<meta name="description" content="Scores every entry and exit threshold of a trading rule in one pass over the prices, with exactly the result each separate backtest would give.">
+<style>
+@font-face{font-family:Fira;font-weight:400;src:url(fira-Regular.woff2) format("woff2");font-display:swap}
+@font-face{font-family:Fira;font-weight:600;src:url(fira-SemiBold.woff2) format("woff2");font-display:swap}
+@font-face{font-family:Fira;font-weight:800;src:url(fira-ExtraBold.woff2) format("woff2");font-display:swap}
+:root{--steel:#e8ebee;--ink:#1c2430;--soft:#55606f;--rule:#c3cad2;--win:#0f5fd0;--lose:#d63a1f;--card:#fff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--steel);color:var(--ink);font:400 1.0625rem/1.55 Fira,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1180px;margin:auto;padding:0 22px}
+header{padding:3.4rem 0 1.8rem;max-width:46rem}
+h1{font-weight:800;font-size:clamp(2.1rem,5.2vw,3.5rem);line-height:1.04;letter-spacing:-.022em;margin:0 0 1rem;text-wrap:balance}
+h2{font-weight:800;font-size:1.6rem;line-height:1.15;letter-spacing:-.01em;margin:0 0 .6rem;text-wrap:balance}
+p{margin:0 0 1rem;max-width:40rem;text-wrap:pretty}a{color:inherit;text-underline-offset:.2em}
+a:focus-visible,button:focus-visible,input:focus-visible,canvas:focus-visible{outline:3px solid var(--win);outline-offset:2px}
+canvas{display:block;width:100%;touch-action:none}
+.bench{background:var(--card);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,470px);gap:0 34px;padding:24px 26px 26px}
+.bench h3{font-weight:600;font-size:1rem;margin:0 0 .35rem}.bench h3+p{color:var(--soft);font-size:.95rem;margin:0 0 .5rem}
+#sig{height:252px}#cum{height:118px;cursor:pointer}#map{aspect-ratio:1;cursor:crosshair}
+.left>div+div{margin-top:1.1rem}
+.said{font-size:1.18rem;line-height:1.4;margin:.9rem 0 .8rem;min-height:3.3em;max-width:none}
+.said b{font-weight:600}
+.tools{display:flex;flex-wrap:wrap;gap:.7rem 1.1rem;align-items:center;margin-top:1.1rem}
+button{font:600 1rem Fira,sans-serif;color:var(--ink);background:var(--card);border:1.5px solid var(--ink);padding:.5rem .95rem;cursor:pointer;border-radius:3px}
+button:hover{background:var(--steel)}button.go{background:var(--ink);color:#fff}button.go:hover{background:#000}button:disabled{opacity:.45;cursor:default}
+.pick{display:inline-flex}.pick button{border-radius:0}.pick button:first-child{border-radius:3px 0 0 3px}.pick button:last-child{border-radius:0 3px 3px 0;border-left:0}
+.pick button[aria-pressed=true]{background:var(--ink);color:#fff}
+label{display:flex;align-items:center;gap:.6rem}label output{min-width:2.4em}input[type=range]{accent-color:var(--ink);width:130px}
+.key{display:flex;align-items:center;gap:.6rem;color:var(--soft);font-size:.93rem;margin-top:.5rem}.key i{flex:1;height:9px;background:linear-gradient(90deg,var(--lose),#f0b5a6,#e3e7eb,#a3c1ec,var(--win))}
+section{padding:3.6rem 0 0}.two{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:20px 48px;align-items:start}
+.bar{margin:0 0 1.1rem}.bar div{height:26px;background:#d5dae0;margin-top:.3rem}.bar div i{display:block;height:100%;width:0;background:var(--ink)}.bar.one div i{background:var(--win)}
+.bar span{display:flex;justify-content:space-between;gap:1rem}.bar span b{font-weight:600}
+#hist{height:210px}
+pre{background:var(--card);padding:18px 20px;overflow-x:auto;font-size:.95rem;line-height:1.5;margin:0}
+footer{padding:4rem 0 3rem;color:var(--soft)}
+@media(max-width:900px){.bench{grid-template-columns:minmax(0,1fr);gap:26px;padding:18px 16px}.right{order:-1}.two{grid-template-columns:minmax(0,1fr)}header{padding-top:2.2rem}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Backtest every entry and exit in one pass</h1>
+<p>A common trading rule sells when a price is stretched far enough above its average, and buys back once it has come close enough again. Below the average it does the reverse. People tune those two distances by running the whole backtest again for each pair. Here <span id="rules">45,449</span> pairs are scored together while the prices are read once.</p>
+</header>
+
+<div class="bench">
+  <div class="left">
+    <div><h3>How stretched the price is</h3><canvas id="sig" role="img" aria-label="Distance of the price from its average, with the entry and exit levels and the times a position is held"></canvas></div>
+    <div><h3>Profit of the chosen rule over all 20,000 bars</h3><canvas id="cum" role="img" aria-label="Running profit of the chosen rule. Click to move the chart above."></canvas></div>
+    <div class="tools">
+      <label for="en">Entry <input id="en" type="range" min="1" max="300" value="150"><output id="eno"></output></label>
+      <label for="ex">Exit <input id="ex" type="range" min="0" max="299" value="30"><output id="exo"></output></label>
+      <label for="fee">Cost per trade <input id="fee" type="range" min="0" max="6" value="1"><output id="feeo"></output></label>
+    </div>
+    <div class="tools">
+      <button class="go" id="play">Watch it fill in</button>
+      <button id="new">New prices</button>
+      <span class="pick" role="group" aria-label="Kind of price"><button id="k1" aria-pressed="true">Drifts back</button><button id="k0" aria-pressed="false">Pure coin flips</button></span>
+    </div>
+  </div>
+  <div class="right">
+    <h3>Profit of every rule</h3>
+    <canvas id="map" role="img" tabindex="0" aria-label="Map of profit for every pair of entry and exit. Click a point to choose that rule."></canvas>
+    <div class="key"><span id="lo"></span><i></i><span id="hi"></span></div>
+    <p class="said" id="said" aria-live="polite"></p>
+    <button id="best">Go to the best rule</button>
+  </div>
+</div>
+
+<section class="two">
+  <div>
+    <h2>Race it on your own device</h2>
+    <p>Both methods score the same rules on the same prices, in this browser tab. The slow one is the usual loop, one backtest per rule. When it finishes, the page compares all the answers.</p>
+    <button class="go" id="race">Start the race</button>
+  </div>
+  <div>
+    <div class="bar one"><span><b>One pass</b><span id="t1">not run yet</span></span><div><i id="b1"></i></div></div>
+    <div class="bar"><span><b>One rule at a time</b><span id="t2">not run yet</span></span><div><i id="b2"></i></div></div>
+    <p id="same" aria-live="polite"></p>
+  </div>
+</section>
+
+<section class="two">
+  <div>
+    <h2>Is the best rule only lucky?</h2>
+    <p>Keep every move the same size and give it a random direction, so there is nothing left to predict. Then search all the rules again. Doing that 200 times shows how good the best rule looks when it is worth nothing.</p>
+    <button class="go" id="luck">Flip the coins 200 times</button>
+  </div>
+  <div>
+    <canvas id="hist" role="img" aria-label="Best profit found on each coin-flip version of the prices, against the real one"></canvas>
+    <p id="verdict" aria-live="polite"></p>
+  </div>
+</section>
+
+<section class="two">
+  <div>
+    <h2>Why one pass is enough</h2>
+    <p>Press <b>Watch it fill in</b> and look at the outlined area on the map. It holds all the rules that are in a position right now, and its edge is always a staircase. A new price moves that edge by a few rectangles, so the program adds one number to each rectangle and never visits the rules inside.</p>
+    <p>Physicists have used the same picture since 1935. In Preisach's model, a magnet is a crowd of tiny switches that flip up at one field strength and down at another. A trading rule with an entry and an exit is one of those switches.</p>
+  </div>
+  <div>
+<pre>pip install git+https://github.com/chisom-OOO/everyrule
+
+from everyrule import sweep, luck, overfit
+
+s = sweep(signal, price, entry, exit, cost=1.0)
+s.profit            # one number for every pair
+s.sharpe(252)       # and the Sharpe ratio
+s.top("sharpe", smooth=3)</pre>
+  </div>
+</section>
+
+<footer>Made by Chisom Obidimalor. <a href="https://github.com/chisom-OOO/everyrule">Code and paper on GitHub</a>. The prices on this page are simulated. Nothing here is trading advice.</footer>
+</main>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
