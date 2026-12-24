@@ -12,11 +12,11 @@ everyrule reads the prices once and returns the result of every pair, **each one
 
 | 1,000,000 bars, 777,717 rules, one CPU core | Time |
 |---|---:|
-| **everyrule** | **0.34 s** |
-| Compiled loop that skips from crossing to crossing | 2.0 minutes |
-| Compiled loop, one backtest per rule | 10.7 minutes |
+| **everyrule** | **0.45 s** |
+| Compiled loop that skips from crossing to crossing | 2.7 minutes |
+| Compiled loop, one backtest per rule | 21.1 minutes |
 
-The two loops were timed on a sample of rules and scaled up to all of them. Timings on this shared machine moved by up to 1.6 times between runs, for all three methods alike. The results were compared with 1,972,192 separate backtests. Profit, trades, time held and squared profits all match exactly. vectorbt 1.2.2 gives the same profits too. It takes 16 ms per rule on 100,000 bars, though it also records every order.
+The two loops were timed on a sample of rules and scaled up to all of them. These times are from a Dell Precision 3561 laptop. A cloud server took 0.34 s, 2.0 minutes and 10.7 minutes for the same work. The results were compared with 1,972,192 separate backtests. Profit, trades, time held and squared profits all match exactly. vectorbt 1.2.2 gives the same profits too. It takes 21 ms per rule on 100,000 bars, though it also records every order.
 
 ## How it works
 
@@ -50,7 +50,7 @@ one(signal, price, 2.0, 0.5)                       # the plain backtest of one r
 
 `rule="trend"` swaps buying and selling. `side="long"` or `"short"` keeps one side. `cost` can change from bar to bar, so you can pass half the spread. For RSI, pass `rsi - 50` so that the signal is centred on zero. Trades happen one bar after the signal unless you set `delay=0`.
 
-`best(signal, price)` drops the grid and searches every threshold that could make a difference. With 1,000,000 bars that is about 500 billion rules, and it takes 1.9 s.
+`best(signal, price)` drops the grid and searches every threshold that could make a difference. With 1,000,000 bars that is about 500 billion rules, and it takes 1.7 s.
 
 ## Check the winner
 
@@ -73,7 +73,7 @@ On 78 pairs of real coins, with 0.1% paid per coin per trade, the best rule of t
 - **Sizes that change smoothly with the signal.** Building a position in steps is covered, because the profit is the sum of the rules for each step.
 - **Settings that change the signal**, such as the length of an average. Run one sweep per setting.
 - **Exchange replays** with queues and partial fills. Use this first to choose what to replay.
-- **Small grids.** Under about 100 rules, a compiled loop is just as fast.
+- **Small grids.** Under about 100 rules, the loop that skips between crossings is faster.
 - **Drawdown and win rate.** The engine returns figures that add up from bar to bar, and these two don't.
 - **Making money.** It tells you quickly how every rule would have done. It can't make one of them good.
 
@@ -89,10 +89,9 @@ python -m pytest                          # every rule against its own backtest
 python tools/benchmark.py                 # speed, about five minutes
 python tools/luck_study.py                # noise study
 python tools/pairs_study.py crypto1m.pkl  # one-minute closes from github.com/Vitaly007/Bitfinex-historical-data-AND-CryptoCompare-historical-data
+python tools/figures.py                   # redraw the figures
 python tools/collect.py                   # refresh this page and the paper's numbers
 ```
-
-Timings are from an Intel Xeon @ 2.30GHz.
 
 ## Cite
 

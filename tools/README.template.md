@@ -16,7 +16,7 @@ everyrule reads the prices once and returns the result of every pair, **each one
 | Compiled loop that skips from crossing to crossing | {{t_jump}} |
 | Compiled loop, one backtest per rule | {{t_loop}} |
 
-The two loops were timed on a sample of rules and scaled up to all of them. Timings on this shared machine moved by up to 1.6 times between runs, for all three methods alike. The results were compared with {{checked}} separate backtests. Profit, trades, time held and squared profits all match exactly. vectorbt {{vbt_version}} gives the same profits too. It takes {{vbt_ms}} ms per rule on 100,000 bars, though it also records every order.
+The two loops were timed on a sample of rules and scaled up to all of them. These times are from a {{cpu}}. A cloud server took {{s_every}}, {{s_jump}} and {{s_loop}} for the same work. The results were compared with {{checked}} separate backtests. Profit, trades, time held and squared profits all match exactly. vectorbt {{vbt_version}} gives the same profits too. It takes {{vbt_ms}} ms per rule on 100,000 bars, though it also records every order.
 
 ## How it works
 
@@ -73,7 +73,7 @@ On {{pairs}} pairs of real coins, with 0.1% paid per coin per trade, the best ru
 - **Sizes that change smoothly with the signal.** Building a position in steps is covered, because the profit is the sum of the rules for each step.
 - **Settings that change the signal**, such as the length of an average. Run one sweep per setting.
 - **Exchange replays** with queues and partial fills. Use this first to choose what to replay.
-- **Small grids.** Under about 100 rules, a compiled loop is just as fast.
+- **Small grids.** Under about 100 rules, the loop that skips between crossings is faster.
 - **Drawdown and win rate.** The engine returns figures that add up from bar to bar, and these two don't.
 - **Making money.** It tells you quickly how every rule would have done. It can't make one of them good.
 
@@ -89,10 +89,9 @@ python -m pytest                          # every rule against its own backtest
 python tools/benchmark.py                 # speed, about five minutes
 python tools/luck_study.py                # noise study
 python tools/pairs_study.py crypto1m.pkl  # one-minute closes from github.com/Vitaly007/Bitfinex-historical-data-AND-CryptoCompare-historical-data
+python tools/figures.py                   # redraw the figures
 python tools/collect.py                   # refresh this page and the paper's numbers
 ```
-
-Timings are from an {{cpu}}.
 
 ## Cite
 

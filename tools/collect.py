@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 load = lambda n: json.loads((ROOT / "results" / n).read_text())
-b, l, p = load("benchmark.json"), load("luck.json"), load("pairs.json")
+b, l, p, srv = load("benchmark.json"), load("luck.json"), load("pairs.json"), load("benchmark-server.json")
 
 
 def span(s):
@@ -15,7 +15,8 @@ def span(s):
     return f"{s:.1f} s" if s < 90 else f"{s / 60:.1f} minutes"
 
 
-million = [r for r in b["rows"] if r["bars"] == 1_000_000]; big = million[-1]
+million = [r for r in b["rows"] if r["bars"] == 1_000_000]; big = million[-1]; far = srv["rows"][-1]
+name = lambda s: re.sub(r"\((R|TM)\)| CPU| Processor", "", s).replace("2.30GHz", "2.3 GHz").replace("@", "at")
 mid = next(r for r in b["rows"] if r["bars"] == 100_000 and r["grid"] == 100)
 every = b["allpairs"][-1]; luck = l["rows"][-1]; fee = p["0.001"]; free = p["0.0"]; low = p["0.0005"]; v = b["vectorbt"]
 r2 = lambda x: f"{x:.2f}".replace("-", "\u2212")
@@ -26,7 +27,8 @@ V = dict(
     all_rules=f"{round(every['rules'] / 1e9):,} billion", all_time=span(every["seconds"]),
     luck_rules=f"{luck['rules']:,}", luck_like=f"{luck['like']:.0f}", luck_mean=r2(luck["mean"]), luck_formula=r2(luck["formula"]), luck_p=r2(luck["p95"]), markets=f"{l['markets']:,}", days=f"{l['bars']:,}",
     grid_share=f"{100 * l['profit']['mean'][-2] / l['profit']['mean'][-1]:.0f}", grid_ten=f"{100 * l['profit']['mean'][1] / l['profit']['mean'][-1]:.0f}", every_luck=f"{l['profit']['rules'][-1] / 1e6:.0f} million",
-    pairs=fee["pairs"], p_rules=f"{p['rules']:,}", p_first=r2(fee["first"]), p_coin=r2(fee["coinflip"]), p_later=r2(fee["later"]), cpu=re.sub(r"\((R|TM)\)| CPU| Processor", "", b["cpu"]),
+    pairs=fee["pairs"], p_rules=f"{p['rules']:,}", p_first=r2(fee["first"]), p_coin=r2(fee["coinflip"]), p_later=r2(fee["later"]), cpu=name(b["cpu"]),
+    s_cpu=name(srv["cpu"]), s_every=span(far["everyrule"]), s_jump=span(far["jump"]), s_loop=span(far["loop"]), s_x_jump=f"{round(far['jump'] / far['everyrule'], -1):,.0f}", s_x_loop=f"{round(far['loop'] / far['everyrule'], -1):,.0f}",
 )
 text = (ROOT / "tools" / "README.template.md").read_text(encoding="utf-8")
 for k, x in V.items():
